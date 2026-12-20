@@ -3,7 +3,8 @@
 # One line per component:  <name> <version> <sha256> <url>
 # <name> matches build_<name> in build-xlibre.sh (hyphens as underscores) and
 # patches/<name>/. build-xlibre.sh downloads <url>, refuses it unless its
-# SHA-256 is <sha256>, and unpacks it. Only upstream release tarballs (or tag
+# SHA-256 is <sha256>, and unpacks it. <url> can be several addresses for the
+# same file, separated by "|", tried in turn until one has that SHA-256. Only upstream release tarballs (or tag
 # archives) are listed: no FreeBSD packages or ports distfiles, no xsrc or
 # xenocara. Bumping a version is a deliberate change to this file.
 #
@@ -90,7 +91,7 @@ twm                 1.0.13.1      a52534755aa8b492c884e52fa988bac84ab4d546419546
 # xclock (nextbsd-xlibre#22): the clock the stock xinitrc starts. X.Org's
 # release tarball; the SHA-256 matches FreeBSD ports' x11-clocks/xclock distinfo.
 xclock              1.2.1         e326cac20f7ad2af5412b9c4b70b1c3d392e08cd3cc6246e0a77b7c3935a4851  https://xorg.freedesktop.org/archive/individual/app/xclock-1.2.1.tar.xz
-xterm               412           b48bc780c1cbc14f6d89269f7e593712af6095876960d650be28b55e5dad65a6  https://invisible-mirror.net/archives/xterm/xterm-412.tgz
+xterm               412           b48bc780c1cbc14f6d89269f7e593712af6095876960d650be28b55e5dad65a6  https://invisible-mirror.net/archives/xterm/xterm-412.tgz|https://invisible-island.net/archives/xterm/xterm-412.tgz
 
 # ---- the input and video drivers (nextbsd-xlibre#4, E23 step 12), in build order ----
 # X11Libre publishes no driver tarballs: each is the GitHub tag archive of its
