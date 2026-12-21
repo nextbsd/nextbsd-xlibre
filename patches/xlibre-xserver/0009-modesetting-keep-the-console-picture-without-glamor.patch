@@ -1,0 +1,142 @@
+Description: modesetting: keep the console picture when glamor is off.
+ With -background none the server leaves the root window unpainted so that
+ the console's last picture (the boot splash) stays on screen until a client
+ paints the root. modesetting copies the console framebuffer into its new
+ front buffer for that, but only through glamor, and only hooks the copy
+ when glamor is running. On a Raspberry Pi 4 the vc4 KMS driver has no GPU
+ render node, glamor refuses llvmpipe, and the screen went black for about a
+ second between the boot splash and the greeter.
+ Without glamor the console framebuffer is now mapped as a dumb buffer and
+ copied row by row on the CPU into the front buffer (and into the shadow
+ framebuffer when ShadowFB is on), provided it has the same size, depth and
+ bpp. If it cannot be mapped or does not match, the root stays black as
+ before.
+Origin: NextBSD
+diff --git a/hw/xfree86/drivers/video/modesetting/driver.c b/hw/xfree86/drivers/video/modesetting/driver.c
+index 4c8a81a..f8ddc3d 100644
+--- a/hw/xfree86/drivers/video/modesetting/driver.c
++++ b/hw/xfree86/drivers/video/modesetting/driver.c
+@@ -2196,7 +2196,8 @@ ScreenInit(ScreenPtr pScreen, int argc, char **argv)
+      * later memory should be bound when allocating, e.g rotate_mem */
+     pScrn->vtSema = TRUE;
+ 
+-    if (serverGeneration == 1 && bgNoneRoot && ms->drmmode.glamor) {
++    /* Without glamor drmmode_copy_fb copies the console on the CPU. */
++    if (serverGeneration == 1 && bgNoneRoot) {
+         ms->CreateWindow = pScreen->CreateWindow;
+         pScreen->CreateWindow = CreateWindow_oneshot;
+     }
+diff --git a/hw/xfree86/drivers/video/modesetting/drmmode_display.c b/hw/xfree86/drivers/video/modesetting/drmmode_display.c
+index 03f50fd..d27a50b 100644
+--- a/hw/xfree86/drivers/video/modesetting/drmmode_display.c
++++ b/hw/xfree86/drivers/video/modesetting/drmmode_display.c
+@@ -1589,16 +1589,92 @@ out_free_fb:
+ }
+ #endif
+ 
++/*
++ * Without glamor (no GPU driver, or glamor refuses llvmpipe) the console's
++ * picture is copied on the CPU: the console framebuffer is a dumb buffer we
++ * can map, and the new front buffer is a mapped dumb buffer too. Otherwise
++ * the screen goes black from X's first mode set until a client paints the
++ * root, a visible blank between the boot splash and the greeter.
++ */
++static Bool
++drmmode_copy_fb_cpu(ScrnInfoPtr pScrn, drmmode_ptr drmmode, int fbcon_id)
++{
++    ScreenPtr pScreen = xf86ScrnToScreen(pScrn);
++    PixmapPtr screen_pixmap = pScreen->GetScreenPixmap(pScreen);
++    struct drm_mode_map_dumb map_arg;
++    struct drm_gem_close close_arg;
++    drmModeFBPtr fbcon;
++    unsigned char *src, *dst;
++    size_t src_size, row_bytes;
++    int dst_pitch, y;
++    Bool copied = FALSE;
++
++    fbcon = drmModeGetFB(drmmode->fd, fbcon_id);
++    if (fbcon == NULL)
++        return FALSE;
++
++    /* Only an identical layout can be copied row by row. */
++    if (fbcon->handle == 0 ||
++        fbcon->depth != pScrn->depth ||
++        fbcon->bpp != drmmode->kbpp ||
++        fbcon->width != pScrn->virtualX ||
++        fbcon->height != pScrn->virtualY)
++        goto out_free_fb;
++
++    memset(&map_arg, 0, sizeof(map_arg));
++    map_arg.handle = fbcon->handle;
++    if (drmIoctl(drmmode->fd, DRM_IOCTL_MODE_MAP_DUMB, &map_arg))
++        goto out_close;
++
++    src_size = (size_t)fbcon->pitch * fbcon->height;
++    src = mmap(NULL, src_size, PROT_READ, MAP_SHARED, drmmode->fd,
++               map_arg.offset);
++    if (src == MAP_FAILED)
++        goto out_close;
++
++    dst = drmmode_map_front_bo(drmmode);
++    dst_pitch = drmmode_bo_get_pitch(&drmmode->front_bo);
++    row_bytes = (size_t)fbcon->width * (fbcon->bpp / 8);
++    if (dst) {
++        for (y = 0; y < fbcon->height; y++)
++            memcpy(dst + (size_t)y * dst_pitch,
++                   src + (size_t)y * fbcon->pitch, row_bytes);
++        copied = TRUE;
++    }
++
++    /* With ShadowFB the screen pixmap is the shadow, which later updates
++     * of the front buffer are taken from. */
++    if (copied && screen_pixmap->devPrivate.ptr &&
++        screen_pixmap->devPrivate.ptr != dst) {
++        unsigned char *shadow = screen_pixmap->devPrivate.ptr;
++
++        for (y = 0; y < fbcon->height; y++)
++            memcpy(shadow + (size_t)y * screen_pixmap->devKind,
++                   src + (size_t)y * fbcon->pitch, row_bytes);
++    }
++
++    munmap(src, src_size);
++out_close:
++    /* drmModeGetFB handed us a new reference to the buffer. */
++    memset(&close_arg, 0, sizeof(close_arg));
++    close_arg.handle = fbcon->handle;
++    drmIoctl(drmmode->fd, DRM_IOCTL_GEM_CLOSE, &close_arg);
++out_free_fb:
++    drmModeFreeFB(fbcon);
++    return copied;
++}
++
+ void
+ drmmode_copy_fb(ScrnInfoPtr pScrn, drmmode_ptr drmmode)
+ {
+-#ifdef GLAMOR_HAS_GBM
+     xf86CrtcConfigPtr xf86_config = XF86_CRTC_CONFIG_PTR(pScrn);
+     ScreenPtr pScreen = xf86ScrnToScreen(pScrn);
+-    PixmapPtr src, dst;
+     int fbcon_id = 0;
+-    GCPtr gc;
+     int i;
++#ifdef GLAMOR_HAS_GBM
++    PixmapPtr src, dst;
++    GCPtr gc;
++#endif
+ 
+     for (i = 0; i < xf86_config->num_crtc; i++) {
+         drmmode_crtc_private_ptr drmmode_crtc = xf86_config->crtc[i]->driver_private;
+@@ -1618,6 +1694,13 @@ drmmode_copy_fb(ScrnInfoPtr pScrn, drmmode_ptr drmmode)
+         return;
+     }
+ 
++    if (!drmmode->glamor) {
++        if (drmmode_copy_fb_cpu(pScrn, drmmode, fbcon_id))
++            pScreen->canDoBGNoneRoot = TRUE;
++        return;
++    }
++
++#ifdef GLAMOR_HAS_GBM
+     src = create_pixmap_for_fbcon(drmmode, pScrn, fbcon_id);
+     if (!src)
+         return;
