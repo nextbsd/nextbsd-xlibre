@@ -49,3 +49,7 @@
 #         other system, which mismaps the arrows, Home/End and Page Up/Down
 #         for libinput's evdev keycodes (nextbsd/nextbsd-xlibre#35).
 0008-xf86Config-evdev-XKB-rules-for-hotplugged-keyboards.patch
+#   0009  modesetting keeps the console's picture without glamor (copied on
+#         the CPU), so a Pi 4 shows no black frame between the boot splash
+#         and the greeter.
+0009-modesetting-keep-the-console-picture-without-glamor.patch
