@@ -1,0 +1,30 @@
+Description: scfb: honor "Xorg -background none".
+ The X server leaves the root window without a background only when the
+ driver sets canDoBGNoneRoot (dix/window.c InitRootWindow). scfb never set it,
+ so "-background none" was ignored: when the root window is mapped the server
+ fills the whole screen with the black pixel, and the boot splash the console
+ left in the framebuffer turns black until the first client paints the root.
+ On a Raspberry Pi Zero 2 W that is 1.5 to 1.9 s of black between the grey
+ splash and the greeter. scfb draws into the console's framebuffer (directly
+ or through the shadow, which only copies damaged areas), so the splash pixels
+ are valid root contents and it can set canDoBGNoneRoot like modesetting does.
+Origin: NextBSD
+Forwarded: not yet
+---
+--- a/src/scfb_driver.c
++++ b/src/scfb_driver.c
+@@ -814,6 +814,14 @@
+ 
+ 	pScreen->SaveScreen = ScfbSaveScreen;
+ 
++	/*
++	 * Honor "Xorg -background none": without this the root window is
++	 * painted with the black pixel when it is mapped, which blanks the
++	 * boot splash the console left in the framebuffer until the first
++	 * client paints the root.
++	 */
++	pScreen->canDoBGNoneRoot = TRUE;
++
+ #ifdef XvExtension
+ 	{
+ 		XF86VideoAdaptorPtr *ptr;

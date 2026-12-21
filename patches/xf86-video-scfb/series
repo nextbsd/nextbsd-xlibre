@@ -3,4 +3,8 @@
 # FreeBSD's port carries no patches for scfb. NextBSD's own:
 #   0001  DEBUG 0: no "scfb trace:" / "scfb: PreInit 1" developer tracing on
 #         stderr and in the log (nextbsd/nextbsd-xlibre#22).
+#   0002  canDoBGNoneRoot: "-background none" keeps the boot splash on
+#         screen until the first client paints the root, instead of a
+#         black screen in between.
 0001-scfb-build-without-debug-tracing.patch
+0002-scfb-honor-background-none.patch
