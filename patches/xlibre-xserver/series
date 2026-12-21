@@ -49,3 +49,6 @@
 #         other system, which mismaps the arrows, Home/End and Page Up/Down
 #         for libinput's evdev keycodes (nextbsd/nextbsd-xlibre#35).
 0008-xf86Config-evdev-XKB-rules-for-hotplugged-keyboards.patch
+#   0010  the pointer starts 48 px from the top left, not at the screen
+#         center, so it does not sit on the boot picture.
+0010-dix-pointer-starts-at-48-48-not-the-screen-center.patch

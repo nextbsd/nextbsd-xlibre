@@ -1,0 +1,44 @@
+Description: dix: start the pointer at 48,48 instead of the screen center.
+ The first cursor image was drawn in the middle of the screen, on top of
+ the boot picture the console left there (-background none), and only
+ moved when the first input event arrived. The core pointer's valuators
+ (devices.c) and its sprite hot spot (events.c, where the cursor is first
+ displayed) now start 48 px from the top left corner, clamped to the
+ screen, so the cursor is at that position from its first visible frame.
+Origin: NextBSD
+diff --git a/dix/devices.c b/dix/devices.c
+--- a/dix/devices.c
++++ b/dix/devices.c
+@@ -706,10 +706,13 @@
+                    pDev->name);
+             return BadAlloc;    /* IPDS only fails on allocs */
+         }
+-        /* axisVal is per-screen, last.valuators is desktop-wide */
+-        pDev->valuator->axisVal[0] = masterScreen->width / 2;
++        /* axisVal is per-screen, last.valuators is desktop-wide.
++         * The pointer starts 48 px from the top left corner, so it does
++         * not sit in the middle of the boot picture the console left on
++         * screen. */
++        pDev->valuator->axisVal[0] = min(48, masterScreen->width - 1);
+         pDev->last.valuators[0] = pDev->valuator->axisVal[0] + masterScreen->x;
+-        pDev->valuator->axisVal[1] = masterScreen->height / 2;
++        pDev->valuator->axisVal[1] = min(48, masterScreen->height - 1);
+         pDev->last.valuators[1] = pDev->valuator->axisVal[1] + masterScreen->y;
+         break;
+ 
+diff --git a/dix/events.c b/dix/events.c
+--- a/dix/events.c
++++ b/dix/events.c
+@@ -3313,8 +3313,10 @@
+     pSprite->hot.pScreen = pScreen;
+     pSprite->hotPhys.pScreen = pScreen;
+     if (pScreen) {
+-        pSprite->hotPhys.x = pScreen->width / 2;
+-        pSprite->hotPhys.y = pScreen->height / 2;
++        /* Same start as the valuators in devices.c: the
++         * very first cursor image is drawn at 48,48, never at the center. */
++        pSprite->hotPhys.x = min(48, pScreen->width - 1);
++        pSprite->hotPhys.y = min(48, pScreen->height - 1);
+         pSprite->hotLimits.x2 = pScreen->width;
+         pSprite->hotLimits.y2 = pScreen->height;
+     }
