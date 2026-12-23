@@ -4,66 +4,104 @@ Description: bsd_init: put the console keyboard in K_RAW while X owns the VT.
  console's tty (and its special keys). This saves the tty attributes and
  keyboard mode, sets K_RAW and a raw termios, and restores both in
  xf86CloseConsole().
- Unchanged from FreeBSD's port (which builds 25.1.9); it applies to 25.1.9
- and 25.1.11 as it is.
+ Rebased from FreeBSD's port (which builds 25.1.x) for 25.3.0, which split
+ bsd_init.c: taking the VT is xf86_bsd_acquire_vt() and giving it back is each
+ console driver's close function (console_syscons.c, console_pcvt.c), so the
+ restore is a helper both call. What it does is unchanged.
 Origin: FreeBSD ports, x11-servers/xlibre-server/files/patch-hw_xfree86_os-support_bsd_bsd__init.c
  (https://github.com/freebsd/freebsd-ports/blob/956f979f4876d6ea542f5fdae60d8b7166b87345/x11-servers/xlibre-server/files/patch-hw_xfree86_os-support_bsd_bsd__init.c)
 Forwarded: not yet; a candidate for X11Libre (BSD console handling)
 ---
 diff --git a/hw/xfree86/os-support/bsd/bsd_init.c b/hw/xfree86/os-support/bsd/bsd_init.c
-index 914383f..cf912cc 100644
+index 5bbd973..8f70193 100644
 --- a/hw/xfree86/os-support/bsd/bsd_init.c
 +++ b/hw/xfree86/os-support/bsd/bsd_init.c
-@@ -52,6 +52,8 @@ static Bool KeepTty = FALSE;
- #if defined (SYSCONS_SUPPORT) || defined (PCVT_SUPPORT)
- static int VTnum = -1;
- static int initialVT = -1;
-+static struct termios tty_attr;	/* tty state to restore */
-+static int tty_mode;		/* kbd mode to restore */
+@@ -50,6 +50,11 @@ static Bool KeepTty = FALSE;
+ int initialVT = -1;
  #endif
  
++#if defined (SYSCONS_SUPPORT)
++static struct termios tty_attr;  /* tty state to restore */
++static int tty_mode;            /* kbd mode to restore */
++#endif
++
  #ifdef SYSCONS_SUPPORT
-@@ -237,6 +239,7 @@ xf86OpenConsole(void)
-  acquire_vt:
- #endif
-             if (!xf86Info.ShareVTs) {
-+                struct termios nTty;
-                 /*
-                  * now get the VT
-                  */
-@@ -271,6 +274,26 @@ xf86OpenConsole(void)
-                 if (ioctl(xf86Info.consoleFd, KDSETMODE, KD_GRAPHICS) < 0) {
-                     FatalError("xf86OpenConsole: KDSETMODE KD_GRAPHICS failed");
-                 }
+ /* The FreeBSD 1.1 version syscons driver uses /dev/ttyv0 */
+ #define SYSCONS_CONSOLE_DEV1 "/dev/ttyv0"
+@@ -141,8 +146,38 @@ void xf86_bsd_acquire_vt(void)
+ 
+     if (ioctl(xf86Info.consoleFd, KDSETMODE, KD_GRAPHICS) < 0)
+         FatalError("xf86OpenConsole: KDSETMODE KD_GRAPHICS failed");
 +
-+                tcgetattr(xf86Info.consoleFd, &tty_attr);
-+                ioctl(xf86Info.consoleFd, KDGKBMODE, &tty_mode);
++#if defined (SYSCONS_SUPPORT)
++    tcgetattr(xf86Info.consoleFd, &tty_attr);
++    ioctl(xf86Info.consoleFd, KDGKBMODE, &tty_mode);
 +
-+                /* disable special keys */
-+                if (ioctl(xf86Info.consoleFd, KDSKBMODE, K_RAW) < 0) {
-+                    FatalError("xf86OpenConsole: KDSKBMODE K_RAW failed (%s)",
-+                               strerror(errno));
-+                }
++    /* disable special keys */
++    if (ioctl(xf86Info.consoleFd, KDSKBMODE, K_RAW) < 0) {
++        FatalError("xf86OpenConsole: KDSKBMODE K_RAW failed (%s)",
++                   strerror(errno));
++    }
 +
-+                nTty = tty_attr;
-+                nTty.c_iflag = IGNPAR | IGNBRK;
-+                nTty.c_oflag = 0;
-+                nTty.c_cflag = CREAD | CS8;
-+                nTty.c_lflag = 0;
-+                nTty.c_cc[VTIME] = 0;
-+                nTty.c_cc[VMIN] = 1;
-+                cfsetispeed(&nTty, 9600);
-+                cfsetospeed(&nTty, 9600);
-+                tcsetattr(xf86Info.consoleFd, TCSANOW, &nTty);
-             }
-             else {              /* xf86Info.ShareVTs */
-                 close(xf86Info.consoleFd);
-@@ -565,6 +588,8 @@ xf86CloseConsole(void)
-     case SYSCONS:
-     case PCVT:
-         ioctl(xf86Info.consoleFd, KDSETMODE, KD_TEXT);  /* Back to text mode */
-+        ioctl(xf86Info.consoleFd, KDSKBMODE, tty_mode);
-+        tcsetattr(xf86Info.consoleFd, TCSANOW, &tty_attr);
-         if (ioctl(xf86Info.consoleFd, VT_GETMODE, &VT) != -1) {
-             VT.mode = VT_AUTO;
-             ioctl(xf86Info.consoleFd, VT_SETMODE, &VT); /* dflt vt handling */
++    struct termios nTty = tty_attr;
++    nTty.c_iflag = IGNPAR | IGNBRK;
++    nTty.c_oflag = 0;
++    nTty.c_cflag = CREAD | CS8;
++    nTty.c_lflag = 0;
++    nTty.c_cc[VTIME] = 0;
++    nTty.c_cc[VMIN] = 1;
++    cfsetispeed(&nTty, 9600);
++    cfsetospeed(&nTty, 9600);
++    tcsetattr(xf86Info.consoleFd, TCSANOW, &nTty);
++#endif
+ }
+ 
++#if defined (SYSCONS_SUPPORT)
++void xf86_bsd_restore_keyboard(void)
++{
++    ioctl(xf86Info.consoleFd, KDSKBMODE, tty_mode);
++    tcsetattr(xf86Info.consoleFd, TCSANOW, &tty_attr);
++}
++#endif
++
+ void
+ xf86OpenConsole(void)
+ {
+diff --git a/hw/xfree86/os-support/bsd/console_pcvt.c b/hw/xfree86/os-support/bsd/console_pcvt.c
+index 89a79a4..e29e513 100644
+--- a/hw/xfree86/os-support/bsd/console_pcvt.c
++++ b/hw/xfree86/os-support/bsd/console_pcvt.c
+@@ -39,6 +39,9 @@ void xf86_console_pcvt_close(void)
+ {
+     struct vt_mode VT = { 0 };
+     ioctl(xf86Info.consoleFd, KDSETMODE, KD_TEXT);  /* Back to text mode */
++#if defined(SYSCONS_SUPPORT)
++    xf86_bsd_restore_keyboard();
++#endif
+     if (ioctl(xf86Info.consoleFd, VT_GETMODE, &VT) != -1) {
+         VT.mode = VT_AUTO;
+         ioctl(xf86Info.consoleFd, VT_SETMODE, &VT); /* dflt vt handling */
+diff --git a/hw/xfree86/os-support/bsd/console_syscons.c b/hw/xfree86/os-support/bsd/console_syscons.c
+index 570c818..83ef35e 100644
+--- a/hw/xfree86/os-support/bsd/console_syscons.c
++++ b/hw/xfree86/os-support/bsd/console_syscons.c
+@@ -23,6 +23,7 @@ void xf86_console_syscons_close(void)
+ {
+     struct vt_mode VT = { 0 };
+     ioctl(xf86Info.consoleFd, KDSETMODE, KD_TEXT);  /* Back to text mode */
++    xf86_bsd_restore_keyboard();
+     if (ioctl(xf86Info.consoleFd, VT_GETMODE, &VT) != -1) {
+         VT.mode = VT_AUTO;
+         ioctl(xf86Info.consoleFd, VT_SETMODE, &VT); /* dflt vt handling */
+diff --git a/hw/xfree86/os-support/bsd/xf86_bsd_priv.h b/hw/xfree86/os-support/bsd/xf86_bsd_priv.h
+index 82cd771..f9713dd 100644
+--- a/hw/xfree86/os-support/bsd/xf86_bsd_priv.h
++++ b/hw/xfree86/os-support/bsd/xf86_bsd_priv.h
+@@ -22,6 +22,7 @@
+ #define DEV_APERTURE "/dev/xf86"
+ 
+ void xf86_bsd_acquire_vt(void);
++void xf86_bsd_restore_keyboard(void);
+ 
+ /* PCVT console driver */
+ void xf86_console_pcvt_close(void);

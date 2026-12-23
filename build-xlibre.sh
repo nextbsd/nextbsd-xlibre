@@ -679,11 +679,11 @@ build_libpciaccess() {
     pc_check pciaccess "$VERSION"
 }
 
-# xlibre-xserver 25.1.11 — the XLibre X server: Xorg, its modules and the SDK
+# xlibre-xserver 25.3.0 — the XLibre X server: Xorg, its modules and the SDK
 # (headers, xorg-server.pc) the drivers build against. meson. The tag archive
-# is pinned (no release tarballs); 25.1.11 is upstream's "Latest" release, the
-# newest of the 25.1 series (E23 D5; 25.2 is a new module ABI, separate work).
-# patches/xlibre-xserver/ holds the FreeBSD port's server patches that 25.1.x
+# is pinned (no release tarballs); 25.3.0 is the first release with the
+# Xnamespace protocol extension (nextbsd-xlibre#47), still a pre-release.
+# patches/xlibre-xserver/ holds the FreeBSD port's server patches that 25.3.0
 # still needs (D11; series says which and why the others are not carried) and
 # NextBSD's own.
 #
@@ -695,9 +695,7 @@ build_libpciaccess() {
 # libepoxy are all in the sysroot, so glamor, the modesetting driver (meson
 # builds it only with GBM), GLX with DRI, DRI2 and DRI3 are on; meson is told
 # so explicitly, so a missing dependency fails the build instead of quietly
-# dropping them. 25.1.11 has no gbm option (25.2 added -Dgbm): it looks GBM up
-# whenever glamor is built and builds glamoregl and modesetting only if it is
-# found, so the module checks below are what fail on a missing libgbm. On
+# dropping them. On
 # amd64 the legacy NVIDIA ScreenRec padding is on, as in
 # FreeBSD's port: NVIDIA's nvidia_drv.so is built for that ABI (E23 D15).
 #
@@ -724,7 +722,7 @@ build_libpciaccess() {
 # this cross build pkgconf returns it with the sysroot in front, so it is
 # given explicitly as /usr/X11/lib/dri (patch 0006 adds -Ddri_driver_path).
 #
-# Paths: modules under /usr/X11/lib/xorg/modules (25.1.11 installs them in its
+# Paths: modules under /usr/X11/lib/xorg/modules (25.3.0 installs them in its
 # xlibre-25 ABI directory there, which the loader searches first); XKB data
 # /usr/share/X11/xkb (nextbsd-displayserver-support's xkeyboard-config, E25),
 # xkbcomp from /usr/X11/bin; compiled keymaps in /var/db/xkb, a directory
@@ -735,7 +733,12 @@ build_libpciaccess() {
 # fonts. Configuration is
 # read from /usr/X11/etc/X11 and /etc/X11 as upstream does; none is shipped
 # here (it belongs in nextbsd-overlays). SHA-1 from the base's libmd; no
-# libunwind, DTrace, SELinux, docs or tests; the inputtest driver is off.
+# libunwind, DTrace, SELinux, docs or tests; the inputtest and the two null
+# drivers are off.
+#
+# Xnamespace (nextbsd-xlibre#47): the extension and its protocol are built in,
+# but the server leaves them off unless it is started with -namespace <conf>.
+# Nothing here starts it that way.
 build_xlibre_xserver() {
     comp "xlibre-xserver [meson cross]"
     local h
@@ -756,20 +759,21 @@ build_xlibre_xserver() {
     meson_build \
         -Dxorg=true -Dxvfb=false -Dxnest=false -Dxephyr=false -Dxfbdev=false \
         -Dxwin=false -Dxquartz=false \
-        -Dglamor=true -Ddrm=true -Dglx=true -Dglx_dri=true \
+        -Dglamor=true -Dgbm=true -Ddrm=true -Dglx=true -Dglx_dri=true \
         -Ddri2=true -Ddri3=true -Dpciaccess=true \
         -Dudev=true -Dudev_kms=true -Dhal=false -Dsystemd_logind=false \
         -Dsystemd_notify=false -Dseatd_libseat=false -Dsuid_wrapper=false \
         -Dxselinux=false -Ddtrace=false -Dlibunwind=false \
         -Ddocs=false -Ddevel-docs=false -Ddocs-pdf=false -Dtests=false \
-        -Dxf86-input-inputtest=false \
+        -Dxf86-input-inputtest=false -Dxf86-input-null=false \
+        -Dxf86-video-null=false -Dnamespace=true \
         -Dsha1=libmd -Dxcsecurity=true -Dfallback_input_driver=libinput \
         -Dlegacy_nvidia_padding="$nvidia" \
         -Dlog_dir=/var/log -Ddefault_font_path="$X_PREFIX/share/fonts/X11/misc,$X_PREFIX/share/fonts/X11/75dpi,built-ins" \
         -Dxkb_dir="$XKB_DIR" -Dxkb_bin_dir="$X_PREFIX/bin" \
         -Dxkb_output_dir="$XKM_DIR" -Ddri_driver_path="$X_PREFIX/lib/dri"
-    # 25.1.11 installs upstream's NVIDIA OutputClass snippets (from
-    # config/meson.build): 10-nvidia.conf and 10-nvidia-modules.conf in
+    # 25.3.0 installs upstream's NVIDIA OutputClass snippets (from
+    # hw/xfree86/compat): 10-nvidia.conf and 10-nvidia-modules.conf in
     # share/X11/xorg.conf.d (written for Linux 6.12+'s nvidia-drm, with a
     # ModulePath of /usr/X11/lib/nvidia/xorg) and Debian copies in
     # etc/X11/xorg.conf.d. They are removed: FreeBSD's port ships none of them
@@ -825,16 +829,15 @@ build_xlibre_xserver() {
     for m in libglamoregl.so extensions/libglx.so libexa.so libwfb.so drivers/modesetting_drv.so; do
         needed_resolve "$mods/$m"
     done
-    # libGL.so.1 comes from nextbsd-mesa's X artifact. Since 25.1.11 the GLX
-    # code glamor uses is no longer linked statically into libglamoregl.so;
-    # Xorg exports it instead (upstream 37a06b0397 and bed89b8bf6), so Xorg
-    # and libglx.so need libGL.so.1 and libglamoregl.so does not.
+    # libGL.so.1 comes from nextbsd-mesa's X artifact. Since 25.3.0 the GLX
+    # code is only in libglx.so; Xorg does not carry it, and glamor finds
+    # GlxPushProvider() at run time once glx is loaded. An Xorg that needs
+    # libGL.so.1 again has a second copy of GLX.
     # NextBSD-xlibre already depends on NextBSD-mesa-x11, which ships it.
-    for m in "$xorg" "$mods/extensions/libglx.so"; do
-        needed_check "$m" libGL.so.1
-    done
+    needed_check "$mods/extensions/libglx.so" libGL.so.1
+    not_needed "$xorg" 'libGL'
     [ -e "$SYSROOT$X_PREFIX/lib/libGL.so.1" ] || fail "libGL.so.1 is not in $X_PREFIX/lib"
-    note "Xorg and libglx.so: libGL.so.1 in $X_PREFIX/lib (nextbsd-mesa-x11)"
+    note "libglx.so: libGL.so.1 in $X_PREFIX/lib (nextbsd-mesa-x11)"
     not_needed "$xorg" 'libdbus' 'libsystemd' 'libseat' 'libunwind' 'libhal' \
         'libselinux' 'libaudit' 'libbsd' 'liblaunch'
     # -launchd (patch 0005) is built in; liblaunch is dlopen()ed for it only.
@@ -842,6 +845,10 @@ build_xlibre_xserver() {
         grep -q -a -F -e "$s" "$xorg" || fail "Xorg has no $s (patch 0005)"
     done
     note "Xorg: -launchd built in, liblaunch loaded only at run time"
+    for s in X-NAMESPACE -namespace; do
+        grep -q -a -F -e "$s" "$xorg" || fail "Xorg has no $s (the Xnamespace extension)"
+    done
+    note "Xorg: Xnamespace protocol extension built in (off without -namespace <conf>)"
     launch_agent_check "$DESTDIR$LAUNCH_AGENT"
     no_build_rpath "$xorg"
     # The paths compiled in.
