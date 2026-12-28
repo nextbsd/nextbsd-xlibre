@@ -49,3 +49,8 @@
 #         other system, which mismaps the arrows, Home/End and Page Up/Down
 #         for libinput's evdev keycodes (nextbsd/nextbsd-xlibre#35).
 0008-xf86Config-evdev-XKB-rules-for-hotplugged-keyboards.patch
+#   0009  bsd_init: the "nextbsd" console driver, probed first: no tty and no
+#         VT/KD ioctls; the screen is taken as DRM master on the card and
+#         given back by dropping master (exit, crash, SIGUSR1 switch), the
+#         kernel console's release/acquire (nextbsd/nextbsd#1126, #1073).
+0009-bsd_init-NextBSD-console-driver-no-VT.patch
