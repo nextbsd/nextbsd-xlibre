@@ -1,0 +1,275 @@
+Description: bsd_init: a NextBSD console driver that takes the screen as DRM master, with no VT.
+ NextBSD is removing virtual terminals (nextbsd/nextbsd#1076). Without them
+ xf86OpenConsole()'s syscons probe fails ("No console driver found"), and
+ before that it takes the VT with VT_ACTIVATE, VT_SETMODE VT_PROCESS,
+ KDSETMODE KD_GRAPHICS, KDENABIO and K_RAW, which is what left a VT stuck in
+ graphics mode when its descriptor was revoked.
+ .
+ NextBSD's kernel console (the IOKit platform expert's, hw.iokit.console)
+ hands the screen to whichever process is DRM master on the card showing it
+ and takes it back when master is dropped (nextbsd/nextbsd#1073), the way
+ Darwin's console gives the screen to the IOFramebuffer's server client. So
+ the "nextbsd" console driver, probed first, opens no tty and issues no VT or
+ KD ioctl:
+  - it answers when hw.iokit.console.state exists and a /dev/dri/cardN
+    exists; otherwise the syscons probe runs as before (scfb on a machine
+    with no DRM driver, while VTs still exist);
+  - consoleFd stays -1, vtno -1 (no XFree86_VT property), Ctrl+Alt+Fn is
+    off (dontVTSwitch);
+  - the modesetting driver takes the screen when it opens its card and
+    becomes master, and gives it back when it drops master: in LeaveVT, on
+    exit, and on a crash or kill -9 (the kernel closes the fd);
+  - SIGUSR1 is a VT-less switch: it toggles between holding the screen and
+    giving it to the console (xf86VTSwitchAway/To do no ioctl);
+  - xf86CloseConsole() has nothing to restore; xf86VTActivate() fails
+    without an ioctl.
+ -keeptty, server regeneration and input through libinput/evdev are
+ unchanged.
+Origin: NextBSD
+ (nextbsd/nextbsd#1126, E93 nextbsd/nextbsd#1060)
+Forwarded: not-needed (NextBSD-specific; never upstreamed)
+---
+diff --git a/hw/xfree86/common/xf86Privstr.h b/hw/xfree86/common/xf86Privstr.h
+index 5a1db5d..aedbbbb 100644
+--- a/hw/xfree86/common/xf86Privstr.h
++++ b/hw/xfree86/common/xf86Privstr.h
+@@ -115,6 +115,13 @@ typedef struct {
+ #define PCVT		  16
+ #define WSCONS		  32
+ #endif
++#if defined(__FreeBSD__)
++/*
++ * NextBSD: no VT. The server takes the screen by becoming DRM master on its
++ * card and gives it back by dropping master (bsd_init.c).
++ */
++#define NEXTBSDCONS	  64
++#endif
+ 
+ /* Root window property to tell clients whether our VT is currently active.
+  * Name chosen to match the "XFree86_VT" property. */
+diff --git a/hw/xfree86/os-support/bsd/bsd_VTsw.c b/hw/xfree86/os-support/bsd/bsd_VTsw.c
+index 3016d69..d5cc630 100644
+--- a/hw/xfree86/os-support/bsd/bsd_VTsw.c
++++ b/hw/xfree86/os-support/bsd/bsd_VTsw.c
+@@ -46,6 +46,16 @@
+ void
+ xf86VTRequest(int sig)
+ {
++#ifdef NEXTBSDCONS
++    /*
++     * NextBSD: SIGUSR1 is a VT-less switch. It toggles the server between
++     * holding the screen (DRM master) and giving it back to the console.
++     */
++    if (xf86Info.consType == NEXTBSDCONS) {
++        xf86Info.vtRequestsPending = TRUE;
++        return;
++    }
++#endif
+ #if defined (SYSCONS_SUPPORT) || defined (PCVT_SUPPORT)
+     if (xf86Info.consType == SYSCONS || xf86Info.consType == PCVT) {
+         xf86Info.vtRequestsPending = TRUE;
+@@ -57,6 +67,10 @@ xf86VTRequest(int sig)
+ Bool
+ xf86VTSwitchPending(void)
+ {
++#ifdef NEXTBSDCONS
++    if (xf86Info.consType == NEXTBSDCONS)
++        return xf86Info.vtRequestsPending ? TRUE : FALSE;
++#endif
+ #if defined (SYSCONS_SUPPORT) || defined (PCVT_SUPPORT)
+     if (xf86Info.consType == SYSCONS || xf86Info.consType == PCVT) {
+         return xf86Info.vtRequestsPending ? TRUE : FALSE;
+@@ -68,6 +82,13 @@ xf86VTSwitchPending(void)
+ Bool
+ xf86VTSwitchAway(void)
+ {
++#ifdef NEXTBSDCONS
++    /* The screens' LeaveVT dropped DRM master: the console has the screen. */
++    if (xf86Info.consType == NEXTBSDCONS) {
++        xf86Info.vtRequestsPending = FALSE;
++        return TRUE;
++    }
++#endif
+ #if defined (SYSCONS_SUPPORT) || defined (PCVT_SUPPORT)
+     if (xf86Info.consType == SYSCONS || xf86Info.consType == PCVT) {
+         xf86Info.vtRequestsPending = FALSE;
+@@ -83,6 +104,13 @@ xf86VTSwitchAway(void)
+ Bool
+ xf86VTSwitchTo(void)
+ {
++#ifdef NEXTBSDCONS
++    /* The screens' EnterVT take DRM master again. */
++    if (xf86Info.consType == NEXTBSDCONS) {
++        xf86Info.vtRequestsPending = FALSE;
++        return TRUE;
++    }
++#endif
+ #if defined (SYSCONS_SUPPORT) || defined (PCVT_SUPPORT)
+     if (xf86Info.consType == SYSCONS || xf86Info.consType == PCVT) {
+         xf86Info.vtRequestsPending = FALSE;
+@@ -98,6 +126,10 @@ xf86VTSwitchTo(void)
+ Bool
+ xf86VTActivate(int vtno)
+ {
++#ifdef NEXTBSDCONS
++    if (xf86Info.consType == NEXTBSDCONS)
++        return FALSE;           /* there are no VTs */
++#endif
+     if (ioctl(xf86Info.consoleFd, VT_ACTIVATE, vtno) < 0) {
+         return FALSE;
+     }
+diff --git a/hw/xfree86/os-support/bsd/bsd_init.c b/hw/xfree86/os-support/bsd/bsd_init.c
+index cf912cc..6d5a3b1 100644
+--- a/hw/xfree86/os-support/bsd/bsd_init.c
++++ b/hw/xfree86/os-support/bsd/bsd_init.c
+@@ -42,6 +42,13 @@
+ #include <sys/ioctl.h>
+ #include <stdlib.h>
+ #include <errno.h>
++#ifdef NEXTBSDCONS
++#include <sys/types.h>
++#include <sys/sysctl.h>
++#include <stdio.h>
++#include <string.h>
++#include <unistd.h>
++#endif
+ 
+ #include "os/osdep.h"
+ 
+@@ -86,6 +93,9 @@ static int tty_mode;		/* kbd mode to restore */
+   "Check your kernel's console driver configuration and /dev entries"
+ 
+ static const char *supported_drivers[] = {
++#ifdef NEXTBSDCONS
++    "nextbsd",
++#endif
+ #ifdef SYSCONS_SUPPORT
+     "syscons",
+ #endif
+@@ -107,6 +117,10 @@ static const char *supported_drivers[] = {
+ 
+ typedef int (*xf86ConsOpen_t) (void);
+ 
++#ifdef NEXTBSDCONS
++static int xf86OpenNextBSD(void);
++#endif
++
+ #ifdef SYSCONS_SUPPORT
+ static int xf86OpenSyscons(void);
+ #endif                          /* SYSCONS_SUPPORT */
+@@ -126,6 +140,9 @@ static int xf86OpenWScons(void);
+  * pcvt or syscons might successfully probe as pccons.)
+  */
+ static xf86ConsOpen_t xf86ConsTab[] = {
++#ifdef NEXTBSDCONS
++    xf86OpenNextBSD,            /* first: no VT, see xf86OpenNextBSD() */
++#endif
+ #ifdef PCVT_SUPPORT
+     xf86OpenPcvt,
+ #endif
+@@ -189,8 +206,27 @@ xf86OpenConsole(void)
+         for (driver = xf86ConsTab; *driver; driver++) {
+             if ((fd = (*driver) ()) >= 0)
+                 break;
++#ifdef NEXTBSDCONS
++            if (xf86Info.consType == NEXTBSDCONS)
++                break;
++#endif
+         }
+ 
++#ifdef NEXTBSDCONS
++        if (xf86Info.consType == NEXTBSDCONS) {
++            /*
++             * No console fd and no VT ioctls. The video driver takes the
++             * screen when it opens its DRM card and becomes master; the
++             * kernel console releases the screen then and takes it back
++             * when master is dropped, on exit, on a crash (the kernel
++             * closes the fd) or on a VT-less switch (SIGUSR1, below).
++             */
++            xf86Info.consoleFd = -1;
++            OsSignal(SIGUSR1, xf86VTRequest);
++            return;
++        }
++#endif
++
+         /* Check that a supported console driver was found */
+         if (fd < 0) {
+             char cons_drivers[80] = { 0, };
+@@ -321,6 +357,61 @@ xf86OpenConsole(void)
+     return;
+ }
+ 
++#ifdef NEXTBSDCONS
++
++/*
++ * NextBSD's console driver (nextbsd/nextbsd#1126): there is no VT to take.
++ * The kernel console (the IOKit platform expert's, hw.iokit.console) hands
++ * the screen to whichever process is DRM master on the card showing it, and
++ * takes it back when master is dropped (nextbsd/nextbsd#1073), the way
++ * Darwin's console gives the screen to the IOFramebuffer's server client.
++ * So this opens no tty and issues no VT or KD ioctl: the modesetting driver
++ * becomes master when it opens /dev/dri/cardN, and drops it in LeaveVT and
++ * when the server exits or dies. Input comes from libinput/evdev, never
++ * from a console tty.
++ *
++ * Probed first. It answers when the kernel has the platform expert's
++ * console (hw.iokit.console.state) and a DRM card exists; otherwise the
++ * syscons probe runs as before (e.g. scfb on a machine with no DRM driver,
++ * while VTs still exist).
++ *
++ * Returns -1 always: there is no console fd. Success is consType ==
++ * NEXTBSDCONS.
++ */
++static int
++xf86OpenNextBSD(void)
++{
++    char state[32] = "";
++    char card[32];
++    size_t len = 0;
++    int i;
++
++    if (sysctlbyname("hw.iokit.console.state", NULL, &len, NULL, 0) != 0)
++        return -1;
++    len = sizeof(state) - 1;
++    if (sysctlbyname("hw.iokit.console.state", state, &len, NULL, 0) != 0)
++        strlcpy(state, "?", sizeof(state));
++
++    for (i = 0; i < 16; i++) {
++        snprintf(card, sizeof(card), "/dev/dri/card%d", i);
++        if (access(card, F_OK) == 0)
++            break;
++    }
++    if (i == 16)
++        return -1;
++
++    xf86Info.consType = NEXTBSDCONS;
++    xf86Info.vtno = -1;             /* no XFree86_VT property */
++    xf86Info.dontVTSwitch = TRUE;   /* no Ctrl+Alt+Fn: there are no VTs */
++    xf86Info.ShareVTs = FALSE;
++    LogMessageVerb(X_PROBED, 1, "Using the NextBSD console: no VT; the "
++                   "screen is taken as DRM master on %s (console %.*s)\n",
++                   card, (int) strnlen(state, sizeof(state)), state);
++    return -1;
++}
++
++#endif                          /* NEXTBSDCONS */
++
+ #ifdef SYSCONS_SUPPORT
+ 
+ static int
+@@ -583,6 +674,15 @@ xf86CloseConsole(void)
+     if (xf86Info.ShareVTs)
+         return;
+ 
++#ifdef NEXTBSDCONS
++    /*
++     * Nothing to give back here: the screen returns to the kernel console
++     * when the video driver closes its DRM card (master dropped).
++     */
++    if (xf86Info.consType == NEXTBSDCONS)
++        return;
++#endif
++
+     switch (xf86Info.consType) {
+ #if defined (SYSCONS_SUPPORT) || defined (PCVT_SUPPORT)
+     case SYSCONS:
