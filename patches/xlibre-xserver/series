@@ -54,3 +54,8 @@
 #         given back by dropping master (exit, crash, SIGUSR1 switch), the
 #         kernel console's release/acquire (nextbsd/nextbsd#1126, #1073).
 0009-bsd_init-NextBSD-console-driver-no-VT.patch
+#   0011  glamor: gradients in software when the fragment shader has 16 bit
+#         floats only (Mali-400 with lima), from the reported precision, not
+#         from the name of the GPU. Needs a Mesa that reports the precision
+#         (nextbsd-mesa patch 0013).
+0011-glamor-software-gradients-without-32-bit-fragment-floats.patch
