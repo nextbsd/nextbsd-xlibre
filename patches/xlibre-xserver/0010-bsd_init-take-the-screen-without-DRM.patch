@@ -1,0 +1,231 @@
+Description: bsd_init: take the screen on a framebuffer-only NextBSD machine.
+ 0009's "nextbsd" console driver answers only when a DRM card exists and
+ leaves the rest to the syscons probe, which needs VT ioctls the kernel no
+ longer has (nextbsd/nextbsd#1076), so X on scfb dies with "VT_SETMODE
+ VT_PROCESS failed". Without a DRM card the driver now claims the screen
+ with CONS_DISPLAYSERVER on /dev/consolectl and opens /dev/ttyv0 for scfb.
+ On a kernel without that ioctl the syscons probe runs as before.
+ Needs the kernel patch "a display server can take the screen without DRM".
+Origin: NextBSD
+Forwarded: not-needed (NextBSD-specific; never upstreamed)
+---
+--- a/hw/xfree86/os-support/bsd/bsd_init.c
++++ b/hw/xfree86/os-support/bsd/bsd_init.c
+@@ -48,11 +48,19 @@
+ #include <stdio.h>
+ #include <string.h>
+ #include <unistd.h>
++/*
++ * The build's base headers can be older than the kernel that has the ioctl;
++ * the number is the kernel's <sys/consio.h>.
++ */
++#ifndef CONS_DISPLAYSERVER
++#define CONS_DISPLAYSERVER	_IOW('c', 120, int)
++#endif
+ #endif
+ 
+ #include "os/osdep.h"
+ 
+ #include "seatd-libseat.h"
++#include "xf86_bsd_priv.h"
+ 
+ static Bool KeepTty = FALSE;
+ 
+@@ -119,6 +127,10 @@
+ 
+ #ifdef NEXTBSDCONS
+ static int xf86OpenNextBSD(void);
++static int xf86OpenNextBSDFramebuffer(void);
++
++/* /dev/consolectl while the screen is claimed without DRM, else -1. */
++static int screen_claim_fd = -1;
+ #endif
+ 
+ #ifdef SYSCONS_SUPPORT
+@@ -215,13 +227,13 @@
+ #ifdef NEXTBSDCONS
+         if (xf86Info.consType == NEXTBSDCONS) {
+             /*
+-             * No console fd and no VT ioctls. The video driver takes the
+-             * screen when it opens its DRM card and becomes master; the
+-             * kernel console releases the screen then and takes it back
+-             * when master is dropped, on exit, on a crash (the kernel
+-             * closes the fd) or on a VT-less switch (SIGUSR1, below).
++             * No VT ioctls. With DRM there is no console fd (-1): the video
++             * driver takes the screen when it becomes master. Without DRM
++             * the fd is the framebuffer console's, which scfb maps, and
++             * the screen is already claimed. Either way the kernel takes it
++             * back on exit or crash, or on a VT-less switch (SIGUSR1).
+              */
+-            xf86Info.consoleFd = -1;
++            xf86Info.consoleFd = fd;
+             OsSignal(SIGUSR1, xf86VTRequest);
+             return;
+         }
+@@ -371,12 +383,12 @@
+  * from a console tty.
+  *
+  * Probed first. It answers when the kernel has the platform expert's
+- * console (hw.iokit.console.state) and a DRM card exists; otherwise the
+- * syscons probe runs as before (e.g. scfb on a machine with no DRM driver,
+- * while VTs still exist).
++ * console (hw.iokit.console.state) and either a DRM card exists or the
++ * kernel lets the screen be claimed without one (scfb); otherwise, on a
++ * kernel that still has VTs, the syscons probe runs.
+  *
+- * Returns -1 always: there is no console fd. Success is consType ==
+- * NEXTBSDCONS.
++ * Success is consType == NEXTBSDCONS. Returns -1 with DRM (no console fd),
++ * else the framebuffer console's fd.
+  */
+ static int
+ xf86OpenNextBSD(void)
+@@ -398,7 +410,7 @@
+             break;
+     }
+     if (i == 16)
+-        return -1;
++        return xf86OpenNextBSDFramebuffer();
+ 
+     xf86Info.consType = NEXTBSDCONS;
+     xf86Info.vtno = -1;             /* no XFree86_VT property */
+@@ -410,6 +422,64 @@
+     return -1;
+ }
+ 
++Bool
++xf86NextBSDClaimScreen(Bool claim)
++{
++    int arg = claim ? 1 : 0;
++
++    /* With DRM the video driver's master is the claim. */
++    if (screen_claim_fd < 0) {
++        return TRUE;
++    }
++    if (ioctl(screen_claim_fd, CONS_DISPLAYSERVER, &arg) != 0) {
++        LogMessageVerb(X_ERROR, 0, "CONS_DISPLAYSERVER %d failed (%s)\n",
++                       arg, strerror(errno));
++        return FALSE;
++    }
++    return TRUE;
++}
++
++/*
++ * No DRM card: scfb draws into the console's own framebuffer, so the kernel
++ * console must be told to stop drawing there and to drop keystrokes.
++ */
++static int
++xf86OpenNextBSDFramebuffer(void)
++{
++    int arg = 1;
++    int fd;
++
++    /* Close-on-exec: a child such as xkbcomp must not keep the screen. */
++    screen_claim_fd = open("/dev/consolectl", O_RDWR | O_CLOEXEC);
++    if (screen_claim_fd < 0) {
++        FatalError("xf86OpenConsole: cannot open /dev/consolectl (%s)",
++                   strerror(errno));
++    }
++    if (ioctl(screen_claim_fd, CONS_DISPLAYSERVER, &arg) != 0) {
++        /* A kernel without the ioctl still has VTs: leave it to syscons. */
++        if (errno != ENOTTY) {
++            FatalError("xf86OpenConsole: CONS_DISPLAYSERVER failed (%s)",
++                       strerror(errno));
++        }
++        close(screen_claim_fd);
++        screen_claim_fd = -1;
++        return -1;
++    }
++    fd = open("/dev/ttyv0", O_RDWR | O_NONBLOCK | O_NOCTTY | O_CLOEXEC);
++    if (fd < 0) {
++        FatalError("xf86OpenConsole: cannot open /dev/ttyv0 (%s)",
++                   strerror(errno));
++    }
++
++    xf86Info.consType = NEXTBSDCONS;
++    xf86Info.vtno = -1;             /* no XFree86_VT property */
++    xf86Info.dontVTSwitch = TRUE;   /* no Ctrl+Alt+Fn: there are no VTs */
++    xf86Info.ShareVTs = FALSE;
++    LogMessageVerb(X_PROBED, 1, "Using the NextBSD console: no VT and no DRM; "
++                   "the screen is claimed on /dev/consolectl\n");
++    return fd;
++}
++
+ #endif                          /* NEXTBSDCONS */
+ 
+ #ifdef SYSCONS_SUPPORT
+@@ -676,11 +746,19 @@
+ 
+ #ifdef NEXTBSDCONS
+     /*
+-     * Nothing to give back here: the screen returns to the kernel console
+-     * when the video driver closes its DRM card (master dropped).
++     * With DRM the screen returns to the kernel console when the video
++     * driver closes its card (master dropped); without, when the claim's
++     * file is closed.
+      */
+-    if (xf86Info.consType == NEXTBSDCONS)
++    if (xf86Info.consType == NEXTBSDCONS) {
++        if (screen_claim_fd >= 0) {
++            close(screen_claim_fd);
++            screen_claim_fd = -1;
++            close(xf86Info.consoleFd);
++            xf86Info.consoleFd = -1;
++        }
+         return;
++    }
+ #endif
+ 
+     switch (xf86Info.consType) {
+--- a/hw/xfree86/os-support/bsd/bsd_VTsw.c
++++ b/hw/xfree86/os-support/bsd/bsd_VTsw.c
+@@ -35,6 +35,8 @@
+ #include "xf86_OSlib.h"
+ #include "xf86_OSproc.h"
+ 
++#include "xf86_bsd_priv.h"
++
+ /*
+  * Handle the VT-switching interface for BSD OSs that use USL-style ioctl()s.
+  */
+@@ -83,10 +85,13 @@
+ xf86VTSwitchAway(void)
+ {
+ #ifdef NEXTBSDCONS
+-    /* The screens' LeaveVT dropped DRM master: the console has the screen. */
++    /*
++     * The screens' LeaveVT dropped DRM master; scfb has none, so its claim
++     * is given back here.
++     */
+     if (xf86Info.consType == NEXTBSDCONS) {
+         xf86Info.vtRequestsPending = FALSE;
+-        return TRUE;
++        return xf86NextBSDClaimScreen(FALSE);
+     }
+ #endif
+ #if defined (SYSCONS_SUPPORT) || defined (PCVT_SUPPORT)
+@@ -105,10 +110,10 @@
+ xf86VTSwitchTo(void)
+ {
+ #ifdef NEXTBSDCONS
+-    /* The screens' EnterVT take DRM master again. */
++    /* The screens' EnterVT take DRM master again; without DRM, claim. */
+     if (xf86Info.consType == NEXTBSDCONS) {
+         xf86Info.vtRequestsPending = FALSE;
+-        return TRUE;
++        return xf86NextBSDClaimScreen(TRUE);
+     }
+ #endif
+ #if defined (SYSCONS_SUPPORT) || defined (PCVT_SUPPORT)
+--- a/hw/xfree86/os-support/bsd/xf86_bsd_priv.h
++++ b/hw/xfree86/os-support/bsd/xf86_bsd_priv.h
+@@ -19,4 +19,9 @@
+ 
+ #define DEV_APERTURE "/dev/xf86"
+ 
++#ifdef __FreeBSD__
++/* Take or give back the screen when there is no DRM master to do it. */
++Bool xf86NextBSDClaimScreen(Bool claim);
++#endif
++
+ #endif /* _XSERVER_XFREE86_OS_SUPPORT_BSD_PRIV_H */

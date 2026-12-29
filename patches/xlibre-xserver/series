@@ -54,3 +54,7 @@
 #         given back by dropping master (exit, crash, SIGUSR1 switch), the
 #         kernel console's release/acquire (nextbsd/nextbsd#1126, #1073).
 0009-bsd_init-NextBSD-console-driver-no-VT.patch
+#   0010  bsd_init: without a DRM card the "nextbsd" console driver claims the
+#         screen with CONS_DISPLAYSERVER on /dev/consolectl, so scfb on a
+#         plain framebuffer starts again (nextbsd/nextbsd#1076).
+0010-bsd_init-take-the-screen-without-DRM.patch
