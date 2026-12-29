@@ -59,3 +59,5 @@
 #         from the name of the GPU. Needs a Mesa that reports the precision
 #         (nextbsd-mesa patch 0013).
 0011-glamor-software-gradients-without-32-bit-fragment-floats.patch
+#   0012  glamor: no dithering; the Mali-400 dithers to 8 bits by default.
+0012-glamor-no-dithering.patch

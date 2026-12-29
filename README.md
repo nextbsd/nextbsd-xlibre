@@ -275,6 +275,7 @@ and four of NextBSD's own:
 | `0008` xfree86 | `configServerFlags()`: the default XKB rules are `evdev` when keyboards are hotplugged and the kernel has evdev(4), as upstream does on Linux; upstream picks `base` on every other system, which mismapped the arrows, Home/End and Page Up/Down for libinput's evdev keycodes (nextbsd/nextbsd-xlibre#35). Without evdev(4) the kbd driver keeps `base` |
 | `0009` bsd_init | the `nextbsd` console driver, probed first when `hw.iokit.console.state` and a `/dev/dri/cardN` exist: no tty and no VT/KD ioctls. The modesetting driver takes the screen as DRM master on its card, and the kernel console takes it back when master is dropped (exit, crash, `kill -9`, or a VT-less switch with SIGUSR1). Ctrl+Alt+Fn is off. Without a DRM card the syscons probe runs as before (nextbsd/nextbsd#1126) |
 | `0011` glamor | draws gradients in software when `glGetShaderPrecisionFormat` reports less than 16 bits for the fragment shader (Mali-400 with lima has 10): radial gradients overflowed there and gradients with many colors were off by several levels |
+| `0012` glamor | turns `GL_DITHER` off, which OpenGL starts with; the Mali-400 dithers to 8 bits and blended pictures were up to 2 levels off |
 
 Not carried: the seatd patch (it changes only `seatd-libseat.c`, not built with
 seatd off), the two suid-wrapper patches
