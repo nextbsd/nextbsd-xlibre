@@ -54,3 +54,8 @@
 #         given back by dropping master (exit, crash, SIGUSR1 switch), the
 #         kernel console's release/acquire (nextbsd/nextbsd#1126, #1073).
 0009-bsd_init-NextBSD-console-driver-no-VT.patch
+#   0010  drm_platform: the card stays open from the platform probe on, as
+#         the server's own server fd (XF86_PDEV_OWN_MASTER), so the probe
+#         and the driver don't drop master and the console doesn't clear
+#         the boot splash before -background none copies it.
+0010-drm_platform-NextBSD-keeps-the-card-open-from-the-probe-on.patch
