@@ -59,3 +59,10 @@
 #         and the driver don't drop master and the console doesn't clear
 #         the boot splash before -background none copies it.
 0010-drm_platform-NextBSD-keeps-the-card-open-from-the-probe-on.patch
+#   0011  glamor: gradients in software when the fragment shader has 16 bit
+#         floats only (Mali-400 with lima), from the reported precision, not
+#         from the name of the GPU. Needs a Mesa that reports the precision
+#         (nextbsd-mesa patch 0013).
+0011-glamor-software-gradients-without-32-bit-fragment-floats.patch
+#   0012  glamor: no dithering; the Mali-400 dithers to 8 bits by default.
+0012-glamor-no-dithering.patch

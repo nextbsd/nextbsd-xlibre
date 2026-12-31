@@ -1,0 +1,67 @@
+Description: glamor: draw gradients in software when fragment floats are 16 bit
+ On Mali-400 (lima) the fragment shader has half floats only. The radial
+ gradient shader overflows and draws nothing, and linear gradients with many
+ stops are off by several levels. glamor already has a software path for
+ gradients when the shaders do not link; take it as well when
+ glGetShaderPrecisionFormat() reports less precision than the shaders need.
+ Everything else stays on the GPU.
+Origin: NextBSD
+Forwarded: no
+---
+--- a/glamor/glamor_gradient.c
++++ b/glamor/glamor_gradient.c
+@@ -565,6 +565,42 @@
+     return TRUE;
+ }
+ 
++/*
++ * The gradient shaders do geometry in the fragment shader. Radial gradients
++ * multiply squared pixel distances, which leaves the range of a 16 bit float
++ * (65504) at the size of a push button, and the position between many color
++ * stops needs more than its 10 bit mantissa. Some GPUs (all OpenGL ES 2 class
++ * ones may) have nothing better, so ask what the shaders get.
++ */
++#define GRADIENT_MIN_PRECISION_BITS 16
++
++static Bool
++glamor_gradient_precision_sufficient(glamor_screen_private *glamor_priv)
++{
++    GLint range[2] = { 0, 0 };
++    GLint precision = 0;
++
++    /* Desktop OpenGL without the query promises 32 bit floats. */
++    if (!glamor_priv->is_gles && epoxy_gl_version() < 41 &&
++        !epoxy_has_gl_extension("GL_ARB_ES2_compatibility")) {
++        return TRUE;
++    }
++
++    /* GLAMOR_DEFAULT_PRECISION: mediump on OpenGL ES, else full precision. */
++    glGetShaderPrecisionFormat(GL_FRAGMENT_SHADER,
++                               glamor_priv->is_gles ? GL_MEDIUM_FLOAT :
++                               GL_HIGH_FLOAT, range, &precision);
++
++    if (precision < GRADIENT_MIN_PRECISION_BITS) {
++        LogMessage(X_INFO,
++                   "glamor: fragment shaders have %d bits of float precision, gradients need %d\n",
++                   precision, GRADIENT_MIN_PRECISION_BITS);
++        return FALSE;
++    }
++
++    return TRUE;
++}
++
+ Bool
+ glamor_init_gradient_shader(ScreenPtr screen)
+ {
+@@ -573,6 +609,11 @@
+ 
+     glamor_priv = glamor_get_screen_private(screen);
+ 
++    glamor_make_current(glamor_priv);
++    if (!glamor_gradient_precision_sufficient(glamor_priv)) {
++        return FALSE;
++    }
++
+     for (i = 0; i < 3; i++) {
+         glamor_priv->gradient_prog[SHADER_GRADIENT_LINEAR][i] = 0;
+         glamor_priv->gradient_prog[SHADER_GRADIENT_RADIAL][i] = 0;

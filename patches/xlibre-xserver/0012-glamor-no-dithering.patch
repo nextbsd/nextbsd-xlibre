@@ -1,0 +1,25 @@
+Description: glamor: disable dithering
+ GL_DITHER is on in a new OpenGL context. The Mali-400 then dithers what the
+ fragment shader computes to 8 bits, so blended pictures and gradients differ
+ from software rendering by up to 2 levels in a 4x4 pattern. X clients expect
+ the plainly rounded value.
+Origin: NextBSD
+Forwarded: no
+---
+--- a/glamor/glamor.c
++++ b/glamor/glamor.c
+@@ -887,6 +887,14 @@
+ 
+     glamor_init_vbo(screen);
+ 
++    /*
++     * OpenGL starts with dithering enabled and leaves its effect to the
++     * implementation. Some GPUs dither the shader result down to 8 bits per
++     * channel, which gives other pixels than software rendering.
++     */
++    glamor_make_current(glamor_priv);
++    glDisable(GL_DITHER);
++
+     glamor_priv->enable_gradient_shader = TRUE;
+ 
+     if (!glamor_init_gradient_shader(screen)) {
