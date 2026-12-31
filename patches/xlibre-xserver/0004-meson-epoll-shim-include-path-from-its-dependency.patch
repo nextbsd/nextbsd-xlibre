@@ -5,22 +5,20 @@ Description: meson: take epoll-shim's include path from its dependency.
  path is redundant anyway, since epoll_dep's Cflags already carry the
  sysroot's. The HAVE_EPOLL_CREATE1 probe is made without epoll-shim, so
  os/ospoll.c uses its poll() backend on FreeBSD, as FreeBSD's port does
- (epoll-shim is still used where the server needs it). The USE_DEV_IO hunk
- for 32-bit arm is inert on NextBSD (amd64 and arm64 only) and is kept to
- stay identical to the port.
- Still needed on 25.1.11: its meson.build has the same epoll_inc. Unchanged
- from FreeBSD's port (which builds 25.1.9); it applies to 25.1.9 and 25.1.11
- as it is.
+ (epoll-shim is still used where the server needs it).
+ Still needed on 25.3.0: its meson.build has the same epoll_inc. Rebased from
+ FreeBSD's port (which builds 25.1.x), without its USE_DEV_IO hunk for 32-bit
+ arm, which NextBSD (amd64 and arm64 only) does not use.
 Origin: FreeBSD ports, x11-servers/xlibre-server/files/patch-include_meson.build
  (https://github.com/freebsd/freebsd-ports/blob/956f979f4876d6ea542f5fdae60d8b7166b87345/x11-servers/xlibre-server/files/patch-include_meson.build)
 Forwarded: not yet; the epoll_inc removal is a candidate for X11Libre
  (it breaks cross builds); the HAVE_EPOLL_CREATE1 change is a FreeBSD choice
 ---
 diff --git a/include/meson.build b/include/meson.build
-index bddb11f..62f492a 100644
+index 1e8dc5b..c04c404 100644
 --- a/include/meson.build
 +++ b/include/meson.build
-@@ -140,7 +140,7 @@ conf_data.set('HAVE_ARC4RANDOM_BUF', cc.has_function('arc4random_buf', dependenc
+@@ -151,7 +151,7 @@ conf_data.set('HAVE_ARC4RANDOM_BUF', cc.has_function('arc4random_buf', dependenc
  conf_data.set('HAVE_GETRANDOM', cc.has_function('getrandom', prefix: '#include <sys/random.h>') ? '1' : false)
  conf_data.set('HAVE_BACKTRACE', cc.has_function('backtrace') ? '1' : false)
  conf_data.set('HAVE_CBRT', cc.has_function('cbrt') ? '1' : false)
@@ -29,20 +27,11 @@ index bddb11f..62f492a 100644
  conf_data.set('HAVE_GETUID', cc.has_function('getuid') ? '1' : false)
  conf_data.set('HAVE_GETEUID', cc.has_function('geteuid') ? '1' : false)
  conf_data.set('HAVE_ISASTREAM', cc.has_function('isastream') ? '1' : false)
-@@ -395,7 +395,7 @@ xorg_data.set('HAVE_SYS_VT_H', cc.has_header('sys/vt.h') ? '1' : false)
- xorg_data.set('HAVE_MODESETTING_DRIVER', build_modesetting ? '1' : false)
- 
- if host_machine.system() == 'freebsd' or host_machine.system() == 'dragonfly'
--    if host_machine.cpu_family() == 'x86' or host_machine.cpu_family() == 'x86_64' or host_machine.cpu_family() == 'aarch64'
-+    if host_machine.cpu_family() == 'x86' or host_machine.cpu_family() == 'x86_64' or host_machine.cpu_family() == 'aarch64' or host_machine.cpu_family() == 'arm'
-         xorg_data.set('USE_DEV_IO', '1')
-     endif
- elif host_machine.system() == 'netbsd' or host_machine.system() == 'openbsd'
 diff --git a/meson.build b/meson.build
-index c831c17..f8ec05e 100644
+index 3b104dd..d819339 100644
 --- a/meson.build
 +++ b/meson.build
-@@ -506,10 +506,8 @@ endif
+@@ -544,10 +544,8 @@ endif
  
  if host_machine.system() in ['freebsd', 'openbsd', 'dragonfly']
     epoll_dep = dependency('epoll-shim')
@@ -53,10 +42,10 @@ index c831c17..f8ec05e 100644
  endif
  
  have_eventfd = cc.has_header('sys/eventfd.h', dependencies: epoll_dep)
-@@ -666,7 +664,6 @@ inc = include_directories(
-     'randr',
-     'render',
-     'xfixes',
+@@ -692,7 +690,6 @@ inc = include_directories(
+     'msutil',
+     'dix',
+     'include',
 -    epoll_inc,
  )
  

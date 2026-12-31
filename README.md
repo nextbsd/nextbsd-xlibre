@@ -19,7 +19,7 @@ nextbsd-xlibre                  the XLibre server, drivers, xkbcomp, tools   <- 
 ```
 
 It builds the server's support libraries and the XKB keymap compiler
-(nextbsd/nextbsd-xlibre#1), the XLibre server 25.1.11 with modesetting and
+(nextbsd/nextbsd-xlibre#1), the XLibre server 25.3.0 with modesetting and
 glamor (nextbsd/nextbsd-xlibre#3), its input and video drivers
 (nextbsd/nextbsd-xlibre#4), and the X.Org tools xauth, xinit (with startx),
 xset, setxkbmap, xinput and xrandr (nextbsd/nextbsd-xlibre#5), and twm,
@@ -176,7 +176,7 @@ and the input stack from `nextbsd-displayserver-support`'s.
 | `libxcvt` | 0.1.3 | meson | `libxcvt.so.0`, `/usr/X11/bin/cvt` | nextbsd/nextbsd-xlibre#1 |
 | `xkbcomp` | 1.5.0 | meson | `/usr/X11/bin/xkbcomp`, `xkbcomp.pc` (XKB root `/usr/share/X11/xkb`) | nextbsd/nextbsd-xlibre#1 |
 | `libpciaccess` | 0.19 | meson | `libpciaccess.so.0`, `pciaccess.h`; `/usr/X11/share/hwdata/pci.ids` links to the base's `/usr/share/misc/pci_vendors` | nextbsd/nextbsd-xlibre#3 |
-| `xlibre-xserver` | 25.1.11 | meson | `/usr/X11/bin/Xorg` (and `X`), its modules in `/usr/X11/lib/xorg/modules/xlibre-25` (modesetting, glamoregl, glx, exa, fbdevhw, int10, shadow, shadowfb, vgahw, wfb), the Xorg SDK (`include/xorg`, `xorg-server.pc`) for the drivers, `protocol.txt`, man pages. 4 FreeBSD port patches (see [server](#the-x-server)) | nextbsd/nextbsd-xlibre#3 |
+| `xlibre-xserver` | 25.3.0 | meson | `/usr/X11/bin/Xorg` (and `X`), its modules in `/usr/X11/lib/xorg/modules/xlibre-25` (modesetting, glamoregl, glx, exa, fbdevhw, int10, shadow, shadowfb, vgahw, wfb), the Xorg SDK (`include/xorg`, `xorg-server.pc`) for the drivers, `protocol.txt`, man pages. 4 FreeBSD port patches (see [server](#the-x-server)) | nextbsd/nextbsd-xlibre#3 |
 | `xauth` | 1.1.5 | autotools | `/usr/X11/bin/xauth`, `xauth.1` | nextbsd/nextbsd-xlibre#5 |
 | `xinit` | 1.4.4 | autotools | `/usr/X11/bin/xinit` and `startx`, `/usr/X11/etc/X11/xinit/xinitrc`, `xinit.1`, `startx.1`. 2 NextBSD patches (see [tools](#the-tools)) | nextbsd/nextbsd-xlibre#5 |
 | `xset` | 1.2.6 | meson | `/usr/X11/bin/xset`, `xset.1` | nextbsd/nextbsd-xlibre#5 |
@@ -234,18 +234,17 @@ set in the image by `nextbsd-overlays` (`/etc/sysctl.conf`), not here.
 
 ### The X server
 
-XLibre's `xlibre-xserver-25.1.11`, from its GitHub tag archive (XLibre
-publishes no tarballs). It is the release upstream marks "Latest", the newest
-of the 25.1 series that E23 D5 chose when every 25.2.x was a pre-release
-(maintainer decision, 2026-10-25). 25.2.3 is now a release too, but 25.2 is a
-new module ABI; moving to it is separate work.
+XLibre's `xlibre-xserver-25.3.0`, from its GitHub tag archive (XLibre
+publishes no tarballs). It is the first release with the Xnamespace protocol
+extension (nextbsd/nextbsd-xlibre#47); upstream still marks it a pre-release.
 
 | What | Choice |
 |---|---|
 | Servers | `Xorg` only. Xvfb, Xnest, Xephyr, Xfbdev, XWin and XQuartz are off; no Xwayland |
 | Graphics (D9) | glamor, GBM, the modesetting driver, GLX with DRI, DRI2 and DRI3 on, against `nextbsd-mesa`'s libGL (its X artifact), libEGL and libgbm (its core artifact), `nextbsd-displayserver-support`'s libdrm and pixman (in `/usr/lib`) and this repo's libepoxy. On amd64 the legacy NVIDIA `ScreenRec` padding is on (as FreeBSD builds it), so NVIDIA's `nvidia_drv.so` loads |
 | Devices | the udev config backend and KMS device discovery (the platform bus) through `nextbsd-displayserver-support`'s libudev (libudev-devd; `-Dudev=true -Dudev_kms=true`, as FreeBSD's port); `libinput` is the fallback input driver. PCI through `libpciaccess` |
-| Not built | HAL, systemd-logind, systemd notify, seatd/libseat, D-Bus, SELinux, DTrace, libunwind, docs, tests, the `inputtest` driver |
+| Not built | HAL, systemd-logind, systemd notify, seatd/libseat, D-Bus, SELinux, DTrace, libunwind, docs, tests, the `inputtest` driver, the null input and video drivers |
+| Xnamespace | the extension that keeps X clients apart, with the protocol to create and remove namespaces at run time (nextbsd/nextbsd-xlibre#47), is built in but **off**: the server enables it only when started with `-namespace <conf>`. Upstream calls the protocol a draft |
 | Privilege | `/usr/X11/bin/Xorg` is **set-uid root** (mode 4555), as upstream installs it without a wrapper (nextbsd/nextbsd-xlibre#20): NextBSD has no seat manager, and the server needs root for the console/VT, `/dev/dri` and `/dev/input`. **No suid wrapper** (`Xorg.wrap`) and no console-only restriction: any user may start X, locally or over SSH. The build allows exactly this one set-uid file and refuses any other set-uid or set-gid file. A rootless display server is later E25 work |
 | DRI drivers | GLX loads Mesa's DRI drivers from `/usr/X11/lib/dri`, given explicitly (`-Ddri_driver_path`, patch `0006`): upstream takes `dri.pc`'s `dridriverdir`, which pkgconf returns with the build sysroot in front (nextbsd/nextbsd-xlibre#20). The build checks `libglx.so` names only that directory, and that no shipped file names the build sysroot or checkout |
 | Modules | `/usr/X11/lib/xorg/modules/xlibre-25` (the loader searches it, then `xlibre-25.0` and `/usr/X11/lib/xorg/modules`). The drivers (nextbsd/nextbsd-xlibre#4) install there, `xorg-server.pc`'s `moduledir` (see [drivers](#drivers)) |
@@ -262,8 +261,8 @@ new module ABI; moving to it is separate work.
 |---|---|
 | `0001` config/udev | a kbdmux keyboard gets the `device` option only if it can be opened; keyboards and pointers get `kbd`/`mouse` when the kernel has no evdev |
 | `0002` bsd_init | the console keyboard goes to `K_RAW` (and its termios is saved and restored) while X owns the VT, so keys don't reach the console tty |
-| `0003` os-support | builds `SlowBcopy.c` on the BSDs: `xf86SlowBcopy()` is exported in the SDK but 25.1.x builds it only for Linux |
-| `0004` meson | takes epoll-shim's include path from its dependency (25.1.x adds the build host's `<epoll-shim prefix>/include/libepoll-shim`, which breaks cross builds); `os/ospoll.c` uses `poll()` as on FreeBSD |
+| `0003` os-support | builds `SlowBcopy.c` on the BSDs: `xf86SlowBcopy()` is exported in the SDK but 25.3.0 builds it only for Linux |
+| `0004` meson | takes epoll-shim's include path from its dependency (25.3.0 adds the build host's `<epoll-shim prefix>/include/libepoll-shim`, which breaks cross builds); `os/ospoll.c` uses `poll()` as on FreeBSD |
 
 and four of NextBSD's own:
 
