@@ -1,0 +1,61 @@
+Description: modesetting: software cursor on nvidia-drm.
+ NVIDIA's nvidia-drm accepts a cursor plane (the image and the position,
+ legacy or atomic, dumb or GBM buffers) and the display shows nothing, so
+ the pointer moves and clicks land but no cursor is visible. Proven on a ROG
+ Strix G16CH (RTX 4060 Ti, 595.84) for WindowServer (nextbsd/nextbsd#779)
+ and for X (#1172): with Option "SWcursor" "on" the cursor shows.
+ .
+ Next to the driver's existing software cursor for virtual GPUs, the
+ modesetting driver now uses its software cursor when the DRM driver's name
+ is "nvidia-drm" and SWcursor is not set. Option "SWcursor" "off" tries the
+ hardware cursor there. Other GPUs keep the hardware cursor. This matches
+ NextBSD's WindowServer (apps-windowserver#114, HardwareCursorOnNVIDIA) and
+ other compositors on FreeBSD (WLR_NO_HARDWARE_CURSORS, KWIN_FORCE_SW_CURSOR).
+Origin: NextBSD
+Forwarded: not-needed (nvidia-drm's cursor plane works on Linux)
+---
+diff --git a/hw/xfree86/drivers/video/modesetting/driver.c b/hw/xfree86/drivers/video/modesetting/driver.c
+index 8e0927d..b152257 100644
+--- a/hw/xfree86/drivers/video/modesetting/driver.c
++++ b/hw/xfree86/drivers/video/modesetting/driver.c
+@@ -1066,6 +1066,26 @@ ms_is_running_virtual_gpu(drmmode_ptr drmmode)
+     return false;
+ }
+ 
++/*
++ * NVIDIA's nvidia-drm on NextBSD: its cursor plane takes the image and the
++ * position, legacy or atomic, and the display shows nothing
++ * (nextbsd/nextbsd#779, #1172). NextBSD's WindowServer uses its software
++ * cursor there for the same reason, as other compositors on FreeBSD do
++ * (WLR_NO_HARDWARE_CURSORS, KWIN_FORCE_SW_CURSOR).
++ */
++static inline bool
++ms_is_nvidia_drm(drmmode_ptr drmmode)
++{
++    drmVersionPtr version = drmGetVersion(drmmode->fd);
++    bool nvidia;
++
++    if (!version)
++        return false;
++    nvidia = version->name && strcmp(version->name, "nvidia-drm") == 0;
++    drmFreeVersion(version);
++    return nvidia;
++}
++
+ 
+ static void
+ FreeScreen(ScrnInfoPtr pScrn)
+@@ -1397,6 +1417,13 @@ PreInit(ScrnInfoPtr pScrn, int flags)
+             drmFreeVersion(version);
+ 
+             ms->drmmode.sw_cursor = TRUE;
++        } else if (!xf86IsOptionSet(ms->drmmode.Options, OPTION_SW_CURSOR) &&
++                   ms_is_nvidia_drm(&ms->drmmode)) {
++            xf86DrvMsg(pScrn->scrnIndex, X_INFO,
++                       "Software cursor on nvidia-drm, whose cursor plane "
++                       "takes the image and position but shows nothing "
++                       "(Option \"SWcursor\" \"off\" to try it)\n");
++            ms->drmmode.sw_cursor = TRUE;
+         }
+     }
+ 
