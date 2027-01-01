@@ -276,6 +276,7 @@ and four of NextBSD's own:
 | `0009` bsd_init | the `nextbsd` console driver, probed first when `hw.iokit.console.state` and a `/dev/dri/cardN` exist: no tty and no VT/KD ioctls. The modesetting driver takes the screen as DRM master on its card, and the kernel console takes it back when master is dropped (exit, crash, `kill -9`, or a VT-less switch with SIGUSR1). Ctrl+Alt+Fn is off. Without a DRM card the syscons probe runs as before (nextbsd/nextbsd#1126) |
 | `0011` glamor | draws gradients in software when `glGetShaderPrecisionFormat` reports less than 16 bits for the fragment shader (Mali-400 with lima has 10): radial gradients overflowed there and gradients with many colors were off by several levels |
 | `0012` glamor | turns `GL_DITHER` off, which OpenGL starts with; the Mali-400 dithers to 8 bits and blended pictures were up to 2 levels off |
+| `0013` modesetting | uses the software cursor on nvidia-drm, whose cursor plane takes the image and position and shows nothing: the pointer was invisible on NVIDIA machines (nextbsd/nextbsd#779, #1172). `Option "SWcursor" "off"` tries the hardware cursor there; other GPUs keep it |
 
 Not carried: the seatd patch (it changes only `seatd-libseat.c`, not built with
 seatd off), the two suid-wrapper patches

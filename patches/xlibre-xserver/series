@@ -66,3 +66,7 @@
 0011-glamor-software-gradients-without-32-bit-fragment-floats.patch
 #   0012  glamor: no dithering; the Mali-400 dithers to 8 bits by default.
 0012-glamor-no-dithering.patch
+#   0013  modesetting: the software cursor on nvidia-drm, whose cursor plane
+#         shows nothing (nextbsd/nextbsd#779, #1172); Option "SWcursor"
+#         "off" tries the hardware cursor there.
+0013-modesetting-software-cursor-on-nvidia-drm.patch
